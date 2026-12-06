@@ -1,4 +1,26 @@
-# MiniGL 29.1 for WarpOS/PPC — direct-R200 stack
+# Evergreen MiniGL 29.1 for Amiga
+
+The Evergreen build is a native 68060 `minigl.library` for the Radeon HD 5450.
+It uses the shared MiniGL frontend with the command emitter in
+[`backend_evergreen/`](backend_evergreen/) and the 3D interface in
+[`Evergreen.chip`](https://github.com/mirq/evergreen-p96-driver).
+
+## Building for Evergreen
+
+Clone [`evergreen-p96-driver`](https://github.com/mirq/evergreen-p96-driver)
+next to this repository. The build uses its 3D header and Evergreen state code.
+With `m68k-amigaos-gcc` and `m68k-amigaos-nm` on your `PATH`, run:
+
+```sh
+make -C classic_68k/dev/MiniGL_Library_Source_Code -f Makefile_dispatch_e68k.gcc
+```
+
+The library is written to
+`classic_68k/dev/MiniGL_Library_Source_Code/bin/e68k/minigl.library`.
+Set `EVERGREEN_DRIVER=/path/to/evergreen-p96-driver` if the driver checkout is
+elsewhere.
+
+## WarpOS/PPC — direct-R200 stack
 
 MiniGL is an OpenGL-1.x-style 3D API for Amiga systems: a small `gl*`/`mgl*`
 surface, one global current context, and a positional **dispatch table**
