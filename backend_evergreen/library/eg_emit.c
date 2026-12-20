@@ -178,6 +178,9 @@ static void ToVramLe(ULONG offset, const ULONG *src, ULONG dwords)
 #define VS_TEX1         0x0008UL
 #define VS_FOG          0x0010UL
 #define VS_STREAMS      0x0020UL    /* EG_EXEC_ARRAYS: one buffer per attribute */
+#define VS_OBJLIGHT     0x0040UL    /* EG_EXEC_ARRAYS_LIT: colour from the normal and c4..c6 */
+#define VS_NORM_IL      0x0080UL    /* ... the normal in buffer 0 at fogOff (else buffer 4) */
+#define VS_NORMALIZE    0x0100UL    /* ... n . K scaled by 1/|n| (GL_NORMALIZE) */
 
 struct VsKey {
     ULONG flags;
@@ -303,7 +306,7 @@ static void Pad128(void) { while (ProgN & 3) Out(0); }
  * GPRs: R0 vertex index, R1 position, R2.. parameters, then the result. */
 static ULONG BuildVs(const struct VsKey *k, ULONG *gprs)
 {
-    ULONG params = 1, fetches, pos, i, j, cfN, vtxAddr, aluAddr, p;
+    ULONG params = 1, fetches, pos, i, j, cfN, vtxAddr, aluAddr, p, aluN;
 
     if (k->flags & VS_TEX0) ++params;
     if (k->flags & VS_TEX1) ++params;
@@ -313,9 +316,11 @@ static ULONG BuildVs(const struct VsKey *k, ULONG *gprs)
     ProgN = 0;
     cfN = 4;                        /* VC, ALU, export pos, export params */
     aluAddr = cfN;                  /* in 64-bit units */
-    vtxAddr = (aluAddr + 16 + 1) & ~1UL;
+    aluN = 16 + ((k->flags & VS_OBJLIGHT) ? 12 : 0) +   /* DOT4 4, MAX, 3 x (MUL, ADD), MOV */
+           ((k->flags & VS_NORMALIZE) ? 7 : 0);        /* DOT4 4, MOV + RECIPSQRT, MUL */
+    vtxAddr = (aluAddr + aluN + 1) & ~1UL;
     CfClause(SQ_CF_INST_VC, vtxAddr, fetches);
-    CfAlu(aluAddr, 16, TRUE);
+    CfAlu(aluAddr, aluN, TRUE);
     CfExport(SQ_EXPORT_POS, CF_POS0, pos, 1, FALSE);
     CfExport(SQ_EXPORT_PARAM, 0, 2, params, TRUE);
     /* four DOT4 groups: row r of c0..c3 times R1 into R(pos).r */
@@ -323,6 +328,43 @@ static ULONG BuildVs(const struct VsKey *k, ULONG *gprs)
         for (j = 0; j < 4; ++j)
             Alu2(SQ_OP2_INST_DOT4, pos, j, j == i, ALU_SRC_GPR_BASE + 1, j, 0,
                  ALU_SRC_KCACHE0_BASE + i, j, 0, j == 3, 0, SQ_ALU_OMOD_OFF, SQ_ALU_VEC_012);
+    if (k->flags & VS_OBJLIGHT) {
+        /* R(pos+1) the normal (w 0), R(pos+2).x the diffuse factor; c4 K,
+         * c5 A (rgb ambient, a alpha), c6 D (rgb diffuse, w 0). One
+         * instruction per group but the DOT4 (all four slots). */
+        ULONG nrm = pos + 1, t = pos + 2;
+        if (k->flags & VS_NORMALIZE) {
+            /* t.y = n . n; t.z = 1/sqrt(t.y) (clamped to FLT_MAX: a zero
+             * normal's n . K is 0, so 0 light, as the CPU path's inv = 0). RECIPSQRT runs in the
+             * transcendental slot: a write-masked MOV takes the z slot first,
+             * so the second z instruction of the group goes there. */
+            for (j = 0; j < 4; ++j)
+                Alu2(SQ_OP2_INST_DOT4, t, j, j == 1, ALU_SRC_GPR_BASE + nrm, j, 0,
+                     ALU_SRC_GPR_BASE + nrm, j, 0, j == 3, 0, SQ_ALU_OMOD_OFF, SQ_ALU_VEC_012);
+            Alu2(SQ_OP2_INST_MOV, t, ELEM_Z, 0, ALU_SRC_GPR_BASE + t, ELEM_Y, 0,
+                 ALU_SRC_GPR_BASE + t, ELEM_Y, 0, 0, 0, SQ_ALU_OMOD_OFF, SQ_ALU_VEC_012);
+            Alu2(SQ_OP2_INST_RECIPSQRT_CLAMPED, t, ELEM_Z, 1, ALU_SRC_GPR_BASE + t, ELEM_Y, 0,
+                 ALU_SRC_GPR_BASE + t, ELEM_Y, 0, 1, 0, SQ_ALU_OMOD_OFF, SQ_ALU_VEC_012);
+        }
+        for (j = 0; j < 4; ++j)
+            Alu2(SQ_OP2_INST_DOT4, t, j, j == 0, ALU_SRC_GPR_BASE + nrm, j, 0,
+                 ALU_SRC_KCACHE0_BASE + 4, j, 0, j == 3, 0, SQ_ALU_OMOD_OFF, SQ_ALU_VEC_012);
+        if (k->flags & VS_NORMALIZE)
+            Alu2(SQ_OP2_INST_MUL, t, ELEM_X, 1, ALU_SRC_GPR_BASE + t, ELEM_X, 0,
+                 ALU_SRC_GPR_BASE + t, ELEM_Z, 0, 1, 0, SQ_ALU_OMOD_OFF, SQ_ALU_VEC_012);
+        Alu2(SQ_OP2_INST_MAX, t, ELEM_X, 1, ALU_SRC_GPR_BASE + t, ELEM_X, 0,
+             ALU_SRC_KCACHE0_BASE + 6, ELEM_W, 0, 1, 0, SQ_ALU_OMOD_OFF, SQ_ALU_VEC_012);
+        /* MUL then ADD: one kcache operand per instruction, as the pixel
+         * shader's groups (two in one MULADD is untested on this card) */
+        for (j = 0; j < 3; ++j) {
+            Alu2(SQ_OP2_INST_MUL, 2, j, 1, ALU_SRC_GPR_BASE + t, ELEM_X, 0,
+                 ALU_SRC_KCACHE0_BASE + 6, j, 0, 1, 0, SQ_ALU_OMOD_OFF, SQ_ALU_VEC_012);
+            Alu2(SQ_OP2_INST_ADD, 2, j, 1, ALU_SRC_GPR_BASE + 2, j, 0,
+                 ALU_SRC_KCACHE0_BASE + 5, j, 0, 1, 1, SQ_ALU_OMOD_OFF, SQ_ALU_VEC_012);
+        }
+        Alu2(SQ_OP2_INST_MOV, 2, ELEM_W, 1, ALU_SRC_KCACHE0_BASE + 5, ELEM_W, 0,
+             ALU_SRC_GPR_BASE + 2, ELEM_W, 0, 1, 1, SQ_ALU_OMOD_OFF, SQ_ALU_VEC_012);   /* src1 unused */
+    }
     while (ProgN < vtxAddr * 2)
         Out(0);
     if (k->flags & VS_STREAMS) {
@@ -342,7 +384,11 @@ static ULONG BuildVs(const struct VsKey *k, ULONG *gprs)
         else
             FetchB(1, 0, 0, FMT_32_32_32_FLOAT, 12, SQ_NUM_FORMAT_SCALED, SQ_FORMAT_COMP_SIGNED,
                    SQ_ENDIAN_8IN32, SQ_SEL_X, SQ_SEL_Y, SQ_SEL_Z, SQ_SEL_1);
-        if (col == EGA_COL_FLOAT3)
+        if (k->flags & VS_OBJLIGHT)   /* the normal in place of the colour (computed) */
+            FetchB(pos + 1, (k->flags & VS_NORM_IL) ? 0 : 4, (k->flags & VS_NORM_IL) ? k->fogOff : 0,
+                   FMT_32_32_32_FLOAT, 12, SQ_NUM_FORMAT_SCALED, SQ_FORMAT_COMP_SIGNED,
+                   SQ_ENDIAN_8IN32, SQ_SEL_X, SQ_SEL_Y, SQ_SEL_Z, SQ_SEL_0);
+        else if (col == EGA_COL_FLOAT3)
             FetchB(2, cb, co, FMT_32_32_32_FLOAT, 12, SQ_NUM_FORMAT_SCALED, SQ_FORMAT_COMP_SIGNED,
                    SQ_ENDIAN_8IN32, SQ_SEL_X, SQ_SEL_Y, SQ_SEL_Z, SQ_SEL_1);
         else if (col == EGA_COL_FLOAT4)
@@ -361,7 +407,7 @@ static ULONG BuildVs(const struct VsKey *k, ULONG *gprs)
         if (k->flags & VS_TEX1)
             FetchB(p++, il ? 0 : 3, il ? k->tex1Off : 0, FMT_32_32_FLOAT, 8, SQ_NUM_FORMAT_SCALED,
                    SQ_FORMAT_COMP_SIGNED, SQ_ENDIAN_8IN32, SQ_SEL_X, SQ_SEL_Y, SQ_SEL_0, SQ_SEL_1);
-        *gprs = pos + 1;
+        *gprs = pos + ((k->flags & VS_OBJLIGHT) ? 3 : 1);
         return ProgN;
     }
     if (k->flags & VS_POS_W4)
@@ -599,7 +645,7 @@ static struct {
     ULONG scissor[4];
     struct Shader *vs, *ps;
     ULONG psInputs, flat;
-    ULONG vsConst[16], vsConstGpu;
+    ULONG vsConst[28], vsConstN, vsConstGpu;
     ULONG psConst[4], psConstGpu;
     ULONG constSize;        /* 1: VS, 2: PS constant buffer size (always 1) set */
     ULONG tex[2][4];        /* gpu, size, state, pitch */
@@ -977,7 +1023,7 @@ static void EmitTexture2(ULONG unit, const struct MGLPPCEmitSurface *s, ULONG of
     Sh.tex[unit][3] = stride;
 }
 
-static ULONG VbufShadow[4][3];
+static ULONG VbufShadow[5][3];
 
 static void EmitVertexBufferId(ULONG id, ULONG gpu, ULONG bytes, ULONG stride)
 {
@@ -1293,14 +1339,15 @@ static const ULONG Identity[16] = {
     0, 0, 0x3f800000UL, 0,  0, 0, 0, 0x3f800000UL
 };
 
-static BOOL BindVsConst(const ULONG *rows)
+/* c0..c3 the MVP rows; EG_EXEC_ARRAYS_LIT adds c4..c6 (n = 28) */
+static BOOL BindVsConstN(const ULONG *rows, ULONG n)
 {
     RADEONInfoPtr info = &Xi;
     ULONG gpu;
 
-    if (Sh.valid && Sh.vsConstGpu && SameLongs(Sh.vsConst, rows, 16))
+    if (Sh.valid && Sh.vsConstGpu && Sh.vsConstN == n && SameLongs(Sh.vsConst, rows, n))
         return TRUE;
-    gpu = ConstUpload(rows, 16);
+    gpu = ConstUpload(rows, n);
     if (!gpu)
         return FALSE;
     BEGIN_BATCH(6);
@@ -1309,10 +1356,13 @@ static BOOL BindVsConst(const ULONG *rows)
     Sh.constSize |= 1UL;
     EREG(SQ_ALU_CONST_CACHE_VS_0, gpu >> 8);
     END_BATCH();
-    memcpy(Sh.vsConst, rows, 64);
+    memcpy(Sh.vsConst, rows, n * 4);
+    Sh.vsConstN = n;
     Sh.vsConstGpu = gpu;
     return TRUE;
 }
+
+static BOOL BindVsConst(const ULONG *rows) { return BindVsConstN(rows, 16); }
 
 static BOOL BindPsConst(const ULONG *c)
 {
@@ -1412,6 +1462,7 @@ static BOOL Clear(const ULONG *r, MGLPPCEmitResolve resolve, void *user)
 }
 
 /* An EG_EXEC_ARRAYS draw's vertex buffers and the draw itself. */
+static BOOL DrawLit;            /* the walker: an EG_EXEC_ARRAYS_LIT record */
 static void ArraysTail(const ULONG *ga, ULONG count, BOOL textured, BOOL textured1)
 {
         ULONG n = ga[EGA_VERTS], fmt = ga[EGA_FORMATS], col = fmt >> EGA_COL_SHIFT;
@@ -1448,6 +1499,11 @@ static void ArraysTail(const ULONG *ga, ULONG count, BOOL textured, BOOL texture
             VertexBufferOnce(3, ga[EGA_TEX1_GPU], EGA_BYTES(ga[EGA_TEX1_STRIDE], 8),
                              ga[EGA_TEX1_STRIDE]);
     }
+    /* a lit draw's normals apart: only without EGA_INTERLEAVED (no window
+     * then); with it the frontend reads them from buffer 0 (EGA_NORM_IL) or,
+     * when they do not fit its offsets, drops the interleaved form */
+    if (DrawLit && !(fmt & EGA_NORM_IL))
+        VertexBufferOnce(4, ga[EGA_NORM_GPU], EGA_BYTES(ga[EGA_NORM_STRIDE], 12), ga[EGA_NORM_STRIDE]);
 #undef EGA_BYTES
     ++EgStatDraws;
     /* the indices' rebase too: VGT_INDX_OFFSET does not reach the vertex
@@ -1500,7 +1556,8 @@ static BOOL Draw(const ULONG *r, ULONG length, ULONG primitive,
         EgEmitFailStage = 0x2101;   /* not yet: lighting, texgen, palette */
         return FALSE;
     }
-    if (ga && PrevOk && Sh.valid && length >= RADEON3D_EXEC_DRAW_HW_TCL_HEADER_DWORDS + EG_ARRAYS_DWORDS) {
+    if (ga && !DrawLit && PrevOk && Sh.valid &&
+        length >= RADEON3D_EXEC_DRAW_HW_TCL_HEADER_DWORDS + EG_ARRAYS_DWORDS) {
         /* the previous array draw's state but for the textures */
         const ULONG *g = ga;
         ULONG i;
@@ -1595,7 +1652,8 @@ static BOOL Draw(const ULONG *r, ULONG length, ULONG primitive,
     k.stride = (UBYTE)(stride * 4);
     if (ga) {
         /* the client's arrays: the descriptors follow the header */
-        if (!tcl || normals || fog || length < headerDwords + EG_ARRAYS_DWORDS) {
+        if (!tcl || normals || fog ||
+            length < headerDwords + (DrawLit ? EG_ARRAYS_LIT_DWORDS : EG_ARRAYS_DWORDS)) {
             EgEmitFailStage = 0x2107;
             return FALSE;
         }
@@ -1608,6 +1666,15 @@ static BOOL Draw(const ULONG *r, ULONG length, ULONG primitive,
             k.colOff = (UBYTE)ga[EGA_OFFSETS];
             k.tex0Off = textured ? (UBYTE)(ga[EGA_OFFSETS] >> 8) : 0;
             k.tex1Off = textured1 ? (UBYTE)(ga[EGA_OFFSETS] >> 16) : 0;
+        }
+        if (DrawLit) {
+            k.flags |= VS_OBJLIGHT;
+            if (ga[EGA_LIGHT + 3])      /* K.w: GL_NORMALIZE (n.w is 0: K.w never reaches the result) */
+                k.flags |= VS_NORMALIZE;
+            if (ga[EGA_FORMATS] & EGA_NORM_IL) {
+                k.flags |= VS_NORM_IL;
+                k.fogOff = (UBYTE)(ga[EGA_OFFSETS] >> 24);
+            }
         }
         stride = 0;
     } else if (length < headerDwords + count * stride) {
@@ -1733,7 +1800,14 @@ static BOOL Draw(const ULONG *r, ULONG length, ULONG primitive,
         return FALSE;
     }
     BindShaders(vs, ps, inputs, (psKey & PS_FLAT) != 0);
-    if (!BindVsConst(rows))
+    if (ga && DrawLit) {
+        ULONG c[28];
+        memcpy(c, rows, 64);
+        memcpy(c + 16, ga + EGA_LIGHT, 48);
+        c[27] = 0;              /* D.w: the shader's 0 for the MAX */
+        if (!BindVsConstN(c, 28))
+            return FALSE;
+    } else if (!BindVsConst(rows))
         return FALSE;
     {
         ULONG fc = extended ? r[20] : 0;
@@ -1750,7 +1824,7 @@ static BOOL Draw(const ULONG *r, ULONG length, ULONG primitive,
         PrevHdr = r;
         PrevFmt = ga[EGA_FORMATS];
         PrevOffs = ga[EGA_OFFSETS];
-        PrevOk = TRUE;
+        PrevOk = !DrawLit;      /* the fast path assumes the unlit shader and 16 constants */
         Sh.valid = TRUE;
         return TRUE;
     }
@@ -1820,6 +1894,11 @@ ULONG EgEmitBatch(ULONG *words, ULONG capacity, ULONG slot,
             ok = Draw(records + walk, length, RADEON3D_EXEC_DRAW_TRIANGLES, resolve, user,
                       records + walk + RADEON3D_EXEC_DRAW_HW_TCL_HEADER_DWORDS);
             DrawTexOnly = FALSE;
+        } else if (op == EG_EXEC_ARRAYS_LIT) {
+            DrawLit = TRUE;
+            ok = Draw(records + walk, length, RADEON3D_EXEC_DRAW_TRIANGLES, resolve, user,
+                      records + walk + RADEON3D_EXEC_DRAW_HW_TCL_HEADER_DWORDS);
+            DrawLit = FALSE;
         } else if (op == EG_EXEC_ARRAYS_TEXW) {
             /* the previous array draw's header, its texture words replaced */
             static const UBYTE texWord[EG_TEXWORDS] = { 4, 10, 11, 12, 13, 15, 16, 17, 18 };
@@ -1843,7 +1922,7 @@ ULONG EgEmitBatch(ULONG *words, ULONG capacity, ULONG slot,
             EgEmitFailStage = 0x2202;   /* REUSE_* records: commit mode only */
             ok = FALSE;
         }
-        EGE_END(op >= EG_EXEC_ARRAYS && op <= EG_EXEC_ARRAYS_TEXW ? 12 : 13);
+        EGE_END(op >= EG_EXEC_ARRAYS && op <= EG_EXEC_ARRAYS_LIT ? 12 : 13);
         if (!ok) {
             if (!EgEmitFailStage)
                 EgEmitFailStage = 0x2203;

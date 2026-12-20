@@ -38,6 +38,14 @@
  * every draw (a program that computes colours into one buffer per draw, e.g.
  * lighting on the CPU, keeps its positions and UVs resident). */
 #define EG_HINT_DYNAMIC_COLORS  0x52474c05UL
+/* Not RadeonGL's either: glHint(EG_HINT_OBJECT_LIGHT, (GLenum)p) with p 12
+ * floats {K.x, K.y, K.z, normalize, A.r, A.g, A.b, alpha, D.r, D.g, D.b, 0} (copied
+ * at the call; 0 turns it off): while on, array draws with a float3 normal
+ * array and MiniGL's lighting off are lit in the vertex shader with one
+ * object-space directional light, rgb = clamp(A + max(n . K, 0) * D). A draw
+ * the fast path refuses meanwhile is not drawn (its colour would be wrong):
+ * glGetIntegerv(EG_QUERY_OBJLIGHT_DROPPED) counts them and resets. */
+#define EG_HINT_OBJECT_LIGHT    0x52474c06UL
 
 struct EgCacheEntry {
     const UBYTE *start;
@@ -194,8 +202,16 @@ static void EgCopyLongs(volatile ULONG *dst, const ULONG *src, ULONG longs);
 
 BOOL EgArraysHint(struct MiniGLR200Context *context, GLenum target, GLenum mode)
 {
-    if (target < EG_HINT_STATIC_ARRAYS || target > EG_HINT_DYNAMIC_COLORS)
+    if (target < EG_HINT_STATIC_ARRAYS || target > EG_HINT_OBJECT_LIGHT)
         return FALSE;
+    if (target == EG_HINT_OBJECT_LIGHT) {
+        ULONG i;
+        context->egObjLightOn = mode != 0;
+        if (mode)   /* the pointer in a GLenum: 32-bit hosts (68k, PPC) only */
+            for (i = 0; i < 12UL; ++i)
+                context->egObjLight[i] = ((const ULONG *)mode)[i];
+        return TRUE;
+    }
     if (target == EG_HINT_DYNAMIC_COLORS) {
         context->egDynamicColors = mode == GL_NICEST;
         return TRUE;
@@ -467,7 +483,8 @@ static BOOL EgArraysDraw(struct MiniGLR200Context *context, GLenum mode,
     ULONG regions = 0, prim, lo, hi, n, i, colFormat = EGA_COL_UBYTE4, need, ringBytes;
     ULONG indexBytes = 0, indexType = EGA_INDEX_NONE, gpu[4], stride[4], *record, *ga;
     ULONG cached[4], indexCached = 0, alignDelta = 0, alignStride = 0;
-    BOOL haveColor, haveTex[2], merged;
+    BOOL haveColor, haveTex[2], merged, lit = context->egObjLightOn;
+    ULONG ni = 0, nd = lit ? EG_ARRAYS_LIT_DWORDS : EG_ARRAYS_DWORDS;
     volatile ULONG *cpu;
 
     if (context->egArraysOff || !context->device || context->insideBegin)
@@ -491,13 +508,20 @@ static BOOL EgArraysDraw(struct MiniGLR200Context *context, GLenum mode,
     if (context->lightingEnabled || context->fogEnabled || context->paletteLookup ||
         context->textureMatrixActive[0] || context->textureMatrixActive[1] ||
         context->polygonMode != GL_FILL ||
-        (context->normalArray.enabled && context->normalArray.pointer) ||
+        (!lit && context->normalArray.enabled && context->normalArray.pointer) ||
         !va->enabled || !va->pointer || !EgArrayUsable(va, 2, 4))
         EG_FAIL();
     if (context->textureGenS[0] || context->textureGenT[0] ||
         context->textureGenS[1] || context->textureGenT[1]) {
         ULONG hardwareSphereMap = HardwareSphereMapMask(context);
         if (hardwareSphereMap || SoftwareSphereMapMask(context, hardwareSphereMap))
+            EG_FAIL();
+    }
+    if (lit) {   /* float3 normals, 4-aligned; no colour array (the shader makes it) */
+        const struct ArrayState *na = &context->normalArray;
+        if (!na->enabled || !na->pointer || na->type != GL_FLOAT ||
+            (((ULONG)na->pointer | na->stride) & 3UL) || na->stride > 2040UL ||
+            (ca->enabled && ca->pointer))
             EG_FAIL();
     }
     haveColor = ca->enabled && ca->pointer;
@@ -598,6 +622,13 @@ static BOOL EgArraysDraw(struct MiniGLR200Context *context, GLenum mode,
             region[regions].start = ta[i]->pointer + lo * ta[i]->stride;
             region[regions++].bytes = (n - 1UL) * ta[i]->stride + 8UL;
         }
+    if (lit) {   /* (no colour region: at most 4 in all) */
+        const struct ArrayState *na = &context->normalArray;
+        ni = regions;
+        regionArray[regions] = na;
+        region[regions].start = na->pointer + lo * na->stride;
+        region[regions++].bytes = (n - 1UL) * na->stride + 12UL;
+    }
     {
         const UBYTE *u0 = region[0].start, *u1 = region[0].start + region[0].bytes;
         ULONG sum = 0;
@@ -683,7 +714,7 @@ static BOOL EgArraysDraw(struct MiniGLR200Context *context, GLenum mode,
     }
 
     /* room: records, commands and ring in one batch */
-    need = state->headerDwords + EG_ARRAYS_DWORDS;
+    need = state->headerDwords + nd;
     slot = BuildSubmitSlot(context);
     if ((slot->commitMode && slot->drawCount) ||
         slot->recordCount + need > context->batchDwords ||
@@ -719,7 +750,17 @@ static BOOL EgArraysDraw(struct MiniGLR200Context *context, GLenum mode,
         stride[i] = regionArray[i]->stride;
     }
     record = slot->records + slot->recordCount;
-    if (EgArraysOp(context, slot, 2UL + EG_TEXWORDS + EG_ARRAYS_DWORDS) ==
+    if (lit) {
+        /* always the full header; the next array record must not be a
+         * TEXONLY/TEXW one against it (the emitter's fast path skips lit) */
+        for (i = 0; i < state->headerDwords; ++i)
+            record[i] = state->header[i];
+        record[0] = EG_EXEC_ARRAYS_LIT;
+        record[1] = need;
+        record[10] = count;
+        ga = record + state->headerDwords;
+        context->egRecValid = FALSE;
+    } else if (EgArraysOp(context, slot, 2UL + EG_TEXWORDS + EG_ARRAYS_DWORDS) ==
         EG_EXEC_ARRAYS_TEXONLY) {
         /* the texture words alone (eg_emit.h) */
         static const UBYTE texWord[EG_TEXWORDS] = { 4, 10, 11, 12, 13, 15, 16, 17, 18 };
@@ -740,7 +781,7 @@ static BOOL EgArraysDraw(struct MiniGLR200Context *context, GLenum mode,
         record[10] = count;
         ga = record + state->headerDwords;
     }
-    for (i = 0; i < EG_ARRAYS_DWORDS; ++i)
+    for (i = 0; i < nd; ++i)
         ga[i] = 0;
     ga[EGA_PRIM] = prim;
     ga[EGA_COUNT] = count;
@@ -771,8 +812,14 @@ static BOOL EgArraysDraw(struct MiniGLR200Context *context, GLenum mode,
                 offs |= o << shift[1 + n2];
                 ++k;
             }
+        if (lit) {   /* the normal at bits 24..31 (else it is its own buffer) */
+            ULONG o = gpu[ni] - gpu[0];
+            if (stride[ni] != stride[0] || o > 252UL || (o & 3UL)) il = FALSE;
+            offs |= o << 24;
+        }
         if (il) {
-            ga[EGA_FORMATS] |= EGA_INTERLEAVED | (haveColor ? EGA_COL_ARRAY : 0UL);
+            ga[EGA_FORMATS] |= EGA_INTERLEAVED | (haveColor ? EGA_COL_ARRAY : 0UL) |
+                               (lit ? EGA_NORM_IL : 0UL);
             ga[EGA_OFFSETS] = offs;
         }
     }
@@ -814,6 +861,12 @@ static BOOL EgArraysDraw(struct MiniGLR200Context *context, GLenum mode,
                 ga[gi + 1] = 0;
             }
         }
+    }
+    if (lit) {
+        ga[EGA_NORM_GPU] = gpu[ni];
+        ga[EGA_NORM_STRIDE] = stride[ni];
+        for (i = 0; i < 12UL; ++i)
+            ga[EGA_LIGHT + i] = context->egObjLight[i];
     }
     /* the indices, as the client holds them (the GPU swaps them) */
     if (indices) {

@@ -624,3 +624,21 @@ Findings:
 3. The AltiVec path itself is functionally verified end-to-end:
    SELFTEST=1 and `VERIFY_OK` on 16k+ flushes through the aperture with
    `MGLPPC_ALTIVEC_VERIFY=1` (log `DH2:mglppc_av.txt`).
+
+## 12. 2026-12-20: lighting in the vertex shader (EG_HINT_OBJECT_LIGHT), A4000 + HD 5450, 68k build
+
+MEASURED with CTW's drawbench: 15 draws x 3000 lit vertices, VBO interleaved position/normal/UV, one directional
+light.
+
+| path | per vertex |
+|---|---|
+| lit by the client on the CPU, colours kept between frames | 1.11 us |
+| lit in the vertex shader | 0.24 us |
+| unlit | 0.14 us |
+
+MEASURED in CTW's game (mission kena01, audio off; the client's 10 s report):
+- City cutscene: 2.73-2.98 fps before, 3.3-3.58 fps after.
+- Gameplay: 0.8-1.0 fps before, 1.5-1.9 fps after.
+- The client's CPU lighting went from 3.2-5.1 s per 10 s to 0, with 0 draws refused.
+- Each lit draw takes the emitter's full path, about 1.5 ms per draw in the client's glDrawArrays time (DERIVED:
+  2.0 s per 10 s for 18 frames x 73 draws). A fast path for lit records is the next item.

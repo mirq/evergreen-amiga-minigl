@@ -50,6 +50,12 @@ ULONG EgEmitPresent(ULONG *words, ULONG capacity, APTR vertCpu, ULONG vertGpu,
  * (dwords 4, 10..13, 15..18 in that order), then the descriptors */
 #define EG_EXEC_ARRAYS_TEXW 0x43UL
 #define EG_TEXWORDS         9UL
+/* EG_EXEC_ARRAYS_LIT: an EG_EXEC_ARRAYS record (full header) lit in the vertex
+ * shader with one object-space directional light (EG_HINT_OBJECT_LIGHT):
+ * rgb = clamp(A + max(n . K, 0) * D), alpha = clamp(A.a). The descriptors
+ * gain the normal stream and the light: EG_ARRAYS_LIT_DWORDS in all. */
+#define EG_EXEC_ARRAYS_LIT  0x44UL
+#define EG_ARRAYS_LIT_DWORDS 30UL
 #define EGA_PRIM            0   /* RADEON3D_EXEC_DRAW_* */
 #define EGA_COUNT           1   /* indices (or vertices without indices) */
 #define EGA_INDEX_GPU       2
@@ -66,13 +72,18 @@ ULONG EgEmitPresent(ULONG *words, ULONG capacity, APTR vertCpu, ULONG vertGpu,
 #define EGA_TEX1_GPU        13
 #define EGA_TEX1_STRIDE     14
 #define EGA_OFFSETS         15  /* EGA_INTERLEAVED: colour, tex0, tex1 byte
-                                 * offsets from the position (8 bits each) */
+                                 * offsets from the position (8 bits each);
+                                 * EGA_NORM_IL: the normal's in bits 24..31 */
+#define EGA_NORM_GPU        16  /* EG_EXEC_ARRAYS_LIT: float3 normals (buffer 4) */
+#define EGA_NORM_STRIDE     17
+#define EGA_LIGHT           18  /* 12 floats: K.xyz, normalize (K.w != 0), A.rgba, D.rgb 0 */
 #define EGA_INDEX_NONE      0UL
 #define EGA_INDEX_16        1UL     /* big-endian 16-bit */
 #define EGA_INDEX_32        2UL     /* big-endian 32-bit */
 #define EGA_POS_SIZE_MASK   0x7UL   /* 2, 3 or 4 floats */
 #define EGA_INTERLEAVED     0x100UL /* the arrays one buffer: EGA_POS_GPU, EGA_POS_STRIDE */
 #define EGA_COL_ARRAY       0x200UL /* the colour is an array in that buffer */
+#define EGA_NORM_IL         0x400UL /* EG_EXEC_ARRAYS_LIT: the normal is in that buffer too */
 #define EGA_RESTART         0x800UL /* indices 0xffff restart the primitive */
 #define EGA_COL_SHIFT       4
 #define EGA_COL_UBYTE4      0UL     /* R, G, B, A bytes */

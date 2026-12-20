@@ -245,3 +245,23 @@ Compile-time (`Makefile.dll.r200.gcc`):
 
 See [benchmarking.md](benchmarking.md) for the exact session procedure and
 [troubleshooting.md](troubleshooting.md) for recovery.
+
+## 11. Evergreen array hints (backend_r200/library/r200_egarrays.c)
+
+The 68k Evergreen build draws glDrawArrays/glDrawElements through `EgArraysDraw` (EG_EXEC_ARRAYS records,
+backend_evergreen/library/eg_emit.c) when it can. A client steers it with glHint targets that are not GL's:
+
+| target | mode | effect |
+|---|---|---|
+| 0x52474c01 `EG_HINT_STATIC_ARRAYS` | GL_NICEST / GL_DONT_CARE / GL_FASTEST | array spans keyed by address and copied into VRAM once; GL_FASTEST forgets every key (RadeonGL's GL_RGL_static_arrays) |
+| 0x52474c02..04 | | static indices, dynamic arrays, the arrays tag (RadeonGL's) |
+| 0x52474c05 `EG_HINT_DYNAMIC_COLORS` | GL_NICEST | under the static hint the colour array is still copied every draw (colours computed on the CPU) |
+| 0x52474c06 `EG_HINT_OBJECT_LIGHT` | a pointer to 12 floats, or 0 | array draws with a float3 normal array and MiniGL's lighting off are lit in the vertex shader with one object-space directional light: rgb = clamp(A + max(n . K, 0) * D), with n / \|n\| when K.w != 0; alpha = clamp(A.a). The floats: K.xyz, normalize, A.rgba, D.rgb, 0. The pointer travels in the GLenum (32-bit hosts only). A draw the array path refuses while this is on is not drawn, and is counted. |
+
+`glGetIntegerv(0x52474c07)` (`EG_QUERY_OBJLIGHT_DROPPED`) answers the refused lit draws since the last query and
+resets the count. An older library leaves the output untouched, which makes it the probe.
+
+A lit draw is an `EG_EXEC_ARRAYS_LIT` (0x44) record: the HW-TCL header, then 30 descriptor dwords (the 16 of
+EG_EXEC_ARRAYS, the normal's address and stride, the 12 floats). The normal is read from buffer 0 at
+`EGA_OFFSETS` bits 24..31 when the arrays interleave (`EGA_NORM_IL`), else from vertex buffer 4. Lit records always
+carry the full header and never take the emitter's fast path.

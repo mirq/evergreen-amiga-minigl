@@ -1687,6 +1687,12 @@ void Lib_glGetIntegerv(GLenum name, GLint *value)
         *value = (GLint)R200PPCSyncPoint();
         return;
 #endif
+#if defined(MGL_EVERGREEN) && MGL_EVERGREEN
+    case 0x52474c07:    /* EG_QUERY_OBJLIGHT_DROPPED (r200_egarrays.c) */
+        *value = (GLint)context->egObjLightDropped;
+        context->egObjLightDropped = 0;
+        return;
+#endif
     case GL_MAX_LIGHTS:
         *value = (GLint)R200_MAX_LIGHTS;
         break;

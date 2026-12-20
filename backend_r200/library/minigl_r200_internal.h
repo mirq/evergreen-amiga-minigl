@@ -791,6 +791,11 @@ struct MiniGLR200Context {
     ULONG egCacheHits, egCacheMisses, egCacheFlushes;
     BOOL egStaticArrays, egStaticIndices, egDynamic;
     BOOL egDynamicColors;   /* EG_HINT_DYNAMIC_COLORS (in place of a pad): colours streamed under the static hint */
+    /* EG_HINT_OBJECT_LIGHT: array draws lit in the vertex shader (K.xyz 0,
+     * A.rgba, D.rgb 0), and the lit draws refused since the last query */
+    BOOL egObjLightOn;
+    ULONG egObjLight[12];
+    ULONG egObjLightDropped;
 #endif
     BOOL r68kPrevValid;
     ULONG r68kPrevBuffer, r68kPrevFence, r68kPrevEpoch;

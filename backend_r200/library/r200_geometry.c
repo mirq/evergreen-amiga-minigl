@@ -3796,6 +3796,10 @@ void Lib_glDrawArrays(GLenum mode, GLint first, GLsizei count)
         EGT_END(1);
         if (done)
             return;
+        if (context->egObjLightOn) {   /* the old path would draw it unlit */
+            context->egObjLightDropped++;
+            return;
+        }
     }
 #endif
     if (mode == GL_TRIANGLES && FlatArrayLayoutFast(context) &&
@@ -4019,6 +4023,10 @@ void Lib_glDrawElements(GLenum mode, GLsizei count, GLenum type,
         EGTX_END(1);
         if (done)
             return;
+        if (context->egObjLightOn) {   /* the old path would draw it unlit */
+            context->egObjLightDropped++;
+            return;
+        }
     }
 #endif
     /* Alias meshes reference each vertex many times: gather every unique
