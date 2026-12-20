@@ -789,7 +789,8 @@ struct MiniGLR200Context {
     struct EgCacheEntry *egCache;
     ULONG egCacheEpoch, egCacheTop, egCacheGen, egTag;
     ULONG egCacheHits, egCacheMisses, egCacheFlushes;
-    BOOL egStaticArrays, egStaticIndices, egDynamic, egHintPad;
+    BOOL egStaticArrays, egStaticIndices, egDynamic;
+    BOOL egDynamicColors;   /* EG_HINT_DYNAMIC_COLORS (in place of a pad): colours streamed under the static hint */
 #endif
     BOOL r68kPrevValid;
     ULONG r68kPrevBuffer, r68kPrevFence, r68kPrevEpoch;

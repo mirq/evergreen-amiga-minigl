@@ -34,6 +34,10 @@
 #define EG_HINT_STATIC_INDICES  0x52474c02UL
 #define EG_HINT_DYNAMIC_ARRAYS  0x52474c03UL
 #define EG_HINT_ARRAYS_TAG      0x52474c04UL
+/* Not RadeonGL's: under the static hint the colour array is still copied
+ * every draw (a program that computes colours into one buffer per draw, e.g.
+ * lighting on the CPU, keeps its positions and UVs resident). */
+#define EG_HINT_DYNAMIC_COLORS  0x52474c05UL
 
 struct EgCacheEntry {
     const UBYTE *start;
@@ -190,8 +194,12 @@ static void EgCopyLongs(volatile ULONG *dst, const ULONG *src, ULONG longs);
 
 BOOL EgArraysHint(struct MiniGLR200Context *context, GLenum target, GLenum mode)
 {
-    if (target < EG_HINT_STATIC_ARRAYS || target > EG_HINT_ARRAYS_TAG)
+    if (target < EG_HINT_STATIC_ARRAYS || target > EG_HINT_DYNAMIC_COLORS)
         return FALSE;
+    if (target == EG_HINT_DYNAMIC_COLORS) {
+        context->egDynamicColors = mode == GL_NICEST;
+        return TRUE;
+    }
     if (target == EG_HINT_ARRAYS_TAG) {
         context->egTag = mode;
         return TRUE;
@@ -204,8 +212,16 @@ BOOL EgArraysHint(struct MiniGLR200Context *context, GLenum target, GLenum mode)
         context->egDynamic = mode == GL_NICEST;
         return TRUE;
     }
-    if (target == EG_HINT_STATIC_ARRAYS)
+    if (target == EG_HINT_STATIC_ARRAYS) {
+        static ULONG said;
+        if (said < 4UL) {
+            ++said;
+            dbg_puts("[egarrays] static hint ");
+            dbg_hex32(mode);
+            dbg_puts("\n");
+        }
         context->egStaticArrays = mode == GL_NICEST;
+    }
     else
         context->egStaticIndices = mode == GL_NICEST;
     if (mode == GL_FASTEST)
@@ -241,6 +257,7 @@ static BOOL EgCacheReady(struct MiniGLR200Context *context)
     }
     context->egCacheBitMap = EgAllocBlock(context, EG_CACHE_BYTES, &context->egCacheSurface);
     if (!context->egCacheBitMap) {
+        dbg_puts("[egarrays] no VRAM for the array cache: resident arrays off\n");
         context->egCacheOff = TRUE;
         return FALSE;
     }
@@ -645,11 +662,15 @@ static BOOL EgArraysDraw(struct MiniGLR200Context *context, GLenum mode,
                 cached[i] = 0;
             indexCached = 0;
             if (context->egStaticArrays && !context->egDynamic)
-                for (i = 0; i < (merged ? 1UL : regions); ++i)
+                for (i = 0; i < (merged ? 1UL : regions); ++i) {
+                    /* dynamic colours: their region (or a span holding them) is streamed */
+                    if (haveColor && context->egDynamicColors && (merged || regionArray[i] == ca))
+                        continue;
                     /* the tag keys the model format (with colours) only */
                     cached[i] = EgCacheGet(context, region[i].start, region[i].bytes,
                                            haveColor, merged ? alignDelta : 0,
                                            merged ? alignStride : 0);
+                }
             /* 2-byte aligned lists too: the 68060 reads misaligned longs */
             if (indices && context->egStaticIndices && type == GL_UNSIGNED_SHORT)
                 indexCached = EgCacheGet(context, indices, indexBytes, FALSE, 0, 0);
