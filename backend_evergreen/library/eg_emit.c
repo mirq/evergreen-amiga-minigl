@@ -660,6 +660,7 @@ static BOOL DrawTexOnly;        /* the walker: an EG_EXEC_ARRAYS_TEXONLY record 
 static ULONG CurHdr[44];        /* EG_EXEC_ARRAYS_TEXW: the header it stands for */     /* the record itself (valid for the walk) */
 static ULONG PrevFmt, PrevOffs;
 static BOOL PrevOk;
+static BOOL PrevLit, PrevNorm;  /* the last array draw: EG_EXEC_ARRAYS_LIT, and its K.w (the shader's key) */
 
 static void Reg(ULONG reg, ULONG value)
 {
@@ -1556,8 +1557,9 @@ static BOOL Draw(const ULONG *r, ULONG length, ULONG primitive,
         EgEmitFailStage = 0x2101;   /* not yet: lighting, texgen, palette */
         return FALSE;
     }
-    if (ga && !DrawLit && PrevOk && Sh.valid &&
-        length >= RADEON3D_EXEC_DRAW_HW_TCL_HEADER_DWORDS + EG_ARRAYS_DWORDS) {
+    if (ga && PrevOk && Sh.valid && DrawLit == PrevLit &&
+        (!DrawLit || (ga[EGA_LIGHT + 3] != 0) == PrevNorm) &&
+        length >= RADEON3D_EXEC_DRAW_HW_TCL_HEADER_DWORDS + (DrawLit ? EG_ARRAYS_LIT_DWORDS : EG_ARRAYS_DWORDS)) {
         /* the previous array draw's state but for the textures */
         const ULONG *g = ga;
         ULONG i;
@@ -1574,15 +1576,22 @@ static BOOL Draw(const ULONG *r, ULONG length, ULONG primitive,
                         same = FALSE;
                 }
         if (same) {
-            if (mvp) {
-                ULONG mr[16];
+            if (mvp || DrawLit) {
+                /* (a lit draw: its 28 constants, the MVP rows then K, A, D as in the full path; an unchanged
+                 * set is not uploaded again) */
+                ULONG mr[28];
                 for (i = 0; i < 4UL; ++i) {
                     mr[i * 4 + 0] = r[21 + i];
                     mr[i * 4 + 1] = r[25 + i];
                     mr[i * 4 + 2] = r[29 + i];
                     mr[i * 4 + 3] = r[33 + i];
                 }
-                if (!BindVsConst(mr))
+                if (DrawLit) {
+                    memcpy(mr + 16, ga + EGA_LIGHT, 48);
+                    mr[27] = 0;
+                    if (!BindVsConstN(mr, 28))
+                        return FALSE;
+                } else if (!BindVsConst(mr))
                     return FALSE;
             }
             if (textured) {
@@ -1824,7 +1833,9 @@ static BOOL Draw(const ULONG *r, ULONG length, ULONG primitive,
         PrevHdr = r;
         PrevFmt = ga[EGA_FORMATS];
         PrevOffs = ga[EGA_OFFSETS];
-        PrevOk = !DrawLit;      /* the fast path assumes the unlit shader and 16 constants */
+        PrevOk = TRUE;
+        PrevLit = DrawLit;      /* the fast path keeps the shader: lit or not, and K.w, must match */
+        PrevNorm = DrawLit && ga[EGA_LIGHT + 3] != 0;
         Sh.valid = TRUE;
         return TRUE;
     }

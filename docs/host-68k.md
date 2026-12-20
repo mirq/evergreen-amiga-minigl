@@ -264,4 +264,7 @@ resets the count. An older library leaves the output untouched, which makes it t
 A lit draw is an `EG_EXEC_ARRAYS_LIT` (0x44) record: the HW-TCL header, then 30 descriptor dwords (the 16 of
 EG_EXEC_ARRAYS, the normal's address and stride, the 12 floats). The normal is read from buffer 0 at
 `EGA_OFFSETS` bits 24..31 when the arrays interleave (`EGA_NORM_IL`), else from vertex buffer 4. Lit records always
-carry the full header and never take the emitter's fast path.
+carry the full header (never the TEXONLY/TEXW short forms). The emitter's fast path (only the textures and the
+constants change from the previous array draw) takes a lit record after a lit one with the same `K.w` (the
+shader's normalise bit): it binds the 28 constants (MVP rows, K, A, D), which are not uploaded again when unchanged;
+a lit record after an unlit one, or the reverse, takes the full path.
