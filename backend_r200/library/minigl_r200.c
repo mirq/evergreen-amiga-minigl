@@ -214,11 +214,17 @@ void ZeroMemory(APTR memory, ULONG bytes)
         *output++ = 0;
 }
 
-ULONG EgCalls;
+ULONG EgCalls, EgCallAt[32], EgCallN[32];
 struct MiniGLR200Context *CurrentContext(void)
 {
 #if R200_PERF_TIMING
-    EgCalls++;
+    {
+        /* the callers, by return address (relative to this function), for the stats line */
+        ULONG ra = (ULONG)__builtin_return_address(0) - (ULONG)CurrentContext, k;
+        EgCalls++;
+        for (k = 0; k < 32UL; ++k)
+            if (EgCallAt[k] == ra || !EgCallAt[k]) { EgCallAt[k] = ra; EgCallN[k]++; break; }
+    }
 #endif
 #if R200_PPC_FRONTEND
     return R200PPCContext;

@@ -1546,9 +1546,17 @@ void EgArraysRelease(struct MiniGLR200Context *context)
             }
         }
         {
-            extern ULONG EgCalls;
+            extern ULONG EgCalls, EgCallAt[32], EgCallN[32];
+            ULONG k3;
             dbg_puts(" calls=");
             dbg_u32(EgCalls);
+            dbg_puts(" callers(at-CurrentContext):");
+            for (k3 = 0; k3 < 32UL && EgCallAt[k3]; ++k3) {
+                dbg_puts(" ");
+                dbg_hex32(EgCallAt[k3]);
+                dbg_puts("=");
+                dbg_u32(EgCallN[k3]);
+            }
         }
         {
             extern ULONG EgLmBytes, EgLmChanged, EgLmRowsSame;
