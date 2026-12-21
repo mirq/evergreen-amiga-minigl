@@ -46,6 +46,12 @@
  * the fast path refuses meanwhile is not drawn (its colour would be wrong):
  * glGetIntegerv(EG_QUERY_OBJLIGHT_DROPPED) counts them and resets. */
 #define EG_HINT_OBJECT_LIGHT    0x52474c06UL
+/* Not RadeonGL's: glHint(EG_HINT_FORGET_RANGE, (GLenum)p), p two ULONGs
+ * {start, bytes} read during the call: every resident copy whose span overlaps
+ * [start, start + bytes) is forgotten (the bytes there changed or were freed),
+ * where GL_FASTEST forgets them all. glGetIntegerv(EG_HINT_FORGET_RANGE)
+ * answers 1 (an older library leaves the output untouched). */
+#define EG_HINT_FORGET_RANGE    0x52474c0cUL
 
 struct EgCacheEntry {
     const UBYTE *start;
@@ -200,8 +206,30 @@ static BOOL EgRingReady(struct MiniGLR200Context *context)
 
 static void EgCopyLongs(volatile ULONG *dst, const ULONG *src, ULONG longs);
 
+/* An emptied slot does not end a probe chain (EgCacheGet looks past empty
+ * ones), and its VRAM stays allocated until the next flush, so batches in
+ * flight still read the old copy. */
+static void EgCacheForget(struct MiniGLR200Context *context, const UBYTE *start, ULONG bytes)
+{
+    ULONG index;
+
+    if (!context->egCache)
+        return;
+    for (index = 0; index < EG_CACHE_SLOTS; ++index) {
+        struct EgCacheEntry *e = &context->egCache[index];
+        if (e->off != 0xffffffffUL && e->start < start + bytes && start < e->start + e->bytes)
+            e->off = 0xffffffffUL;
+    }
+}
+
 BOOL EgArraysHint(struct MiniGLR200Context *context, GLenum target, GLenum mode)
 {
+    if (target == EG_HINT_FORGET_RANGE) {
+        /* the pointer in a GLenum: 32-bit hosts (68k, PPC) only */
+        if (mode)
+            EgCacheForget(context, (const UBYTE *)((const ULONG *)mode)[0], ((const ULONG *)mode)[1]);
+        return TRUE;
+    }
     if (target < EG_HINT_STATIC_ARRAYS || target > EG_HINT_OBJECT_LIGHT)
         return FALSE;
     if (target == EG_HINT_OBJECT_LIGHT) {

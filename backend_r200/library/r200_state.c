@@ -1712,6 +1712,9 @@ void Lib_glGetIntegerv(GLenum name, GLint *value)
         seen = EgCopiedLongs;
         return;
     }
+    case 0x52474c0c:    /* EG_HINT_FORGET_RANGE is understood (r200_egarrays.c) */
+        *value = 1;
+        return;
     case 0x52474c0b: {  /* EG_QUERY_COPY_MS: ms in the array copies (EgT[10]) since the last query (timing builds) */
         static ULONG seen;
         ULONG rate = PerfClockRate(), t = EgT[10] - seen;
