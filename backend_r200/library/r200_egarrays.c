@@ -21,7 +21,7 @@
 #define EG_RING_SLOT_BYTES   0x80000UL     /* 512 KB per submit slot: */
 #define EG_RING_DATA_BYTES   0x70000UL     /*   arrays, constants, vertices */
 #define EG_RING_INDEX_BYTES  0x10000UL     /*   immediate draws' indices */
-#define EG_CACHE_BYTES       0x400000UL    /* 4 MB of resident arrays */
+#define EG_CACHE_BYTES       0x1000000UL   /* 16 MB of resident arrays (4 MB was emptied ~26 times a session in CTW) */
 #define EG_CACHE_SLOTS       2048UL        /* a power of two */
 #define EG_CACHE_PROBE       8UL
 

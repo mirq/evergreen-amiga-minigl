@@ -1692,6 +1692,19 @@ void Lib_glGetIntegerv(GLenum name, GLint *value)
         *value = (GLint)context->egObjLightDropped;
         context->egObjLightDropped = 0;
         return;
+    case 0x52474c08: {  /* EG_QUERY_WAIT_MS: fence waits since the last query (r200_submit.c) */
+        extern ULONG EgWaitTicks;
+        ULONG rate = PerfClockRate(), t = EgWaitTicks;
+        *value = rate ? (GLint)((t / rate) * 1000UL + (t % rate) * 1000UL / rate) : 0;
+        EgWaitTicks = 0;
+        return;
+    }
+    case 0x52474c09: {  /* EG_QUERY_WAITS: their number */
+        extern ULONG EgWaitCount;
+        *value = (GLint)EgWaitCount;
+        EgWaitCount = 0;
+        return;
+    }
 #endif
     case GL_MAX_LIGHTS:
         *value = (GLint)R200_MAX_LIGHTS;

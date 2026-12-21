@@ -258,6 +258,11 @@ backend_evergreen/library/eg_emit.c) when it can. A client steers it with glHint
 | 0x52474c05 `EG_HINT_DYNAMIC_COLORS` | GL_NICEST | under the static hint the colour array is still copied every draw (colours computed on the CPU) |
 | 0x52474c06 `EG_HINT_OBJECT_LIGHT` | a pointer to 12 floats, or 0 | array draws with a float3 normal array and MiniGL's lighting off are lit in the vertex shader with one object-space directional light: rgb = clamp(A + max(n . K, 0) * D), with n / \|n\| when K.w != 0; alpha = clamp(A.a). The floats: K.xyz, normalize, A.rgba, D.rgb, 0. The pointer travels in the GLenum (32-bit hosts only). A draw the array path refuses while this is on is not drawn, and is counted. |
 
+`glGetIntegerv(0x52474c08)` (`EG_QUERY_WAIT_MS`) answers the milliseconds the CPU spent in GPU fence waits since
+the last query, `0x52474c09` (`EG_QUERY_WAITS`) their number (r200_submit.c `EgTimedWaitFence`; the clock is read
+only around a wait). The resident-array cache is 16 MB (`EG_CACHE_BYTES`; 4 MB was emptied ~26 times in a CTW
+session, each time copying the world's arrays over the bus again; 16 MB: 5).
+
 `glGetIntegerv(0x52474c07)` (`EG_QUERY_OBJLIGHT_DROPPED`) answers the refused lit draws since the last query and
 resets the count. An older library leaves the output untouched, which makes it the probe.
 

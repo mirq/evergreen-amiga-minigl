@@ -340,6 +340,18 @@ void ReleaseCpSegment(struct MiniGLR200Context *context)
     context->cpStaging = NULL;
 }
 
+/* Time the CPU spends waiting on GPU fences (all builds; the clock is read only when a wait happens):
+ * glGetIntegerv(0x52474c08) answers the milliseconds since the last query, 0x52474c09 the waits. */
+ULONG EgWaitTicks, EgWaitCount;
+static BOOL EgTimedWaitFence(struct Radeon3DDevice *device, ULONG fence, ULONG timeout)
+{
+    ULONG t0 = PerfClock();
+    BOOL ok = Radeon3DWaitFence(device, fence, timeout);
+    EgWaitTicks += PerfClock() - t0;
+    EgWaitCount++;
+    return ok;
+}
+
 /* Emit one submit slot and dispatch it. The slot's CP region is free: the
  * caller retired this slot's previous fence (WaitSubmitSlot) before
  * building into it. */
@@ -606,7 +618,7 @@ static BOOL CpSubmitSlot(struct MiniGLR200Context *context,
             char v[4];
             sync = GetVar("MGLEgSync", v, sizeof(v), 0) > 0 && v[0] == '1';
         }
-        if (sync > 0 && !Radeon3DWaitFence(context->device, *fenceOut, 2000)) {
+        if (sync > 0 && !EgTimedWaitFence(context->device, *fenceOut, 2000)) {
             BPTR f = Open("PI0:mgldiag/hang.bin", MODE_NEWFILE);
             dbg_puts("[minigl] sync: batch hung, dumped\n");
             if (f) {
@@ -698,7 +710,7 @@ void ReleaseStreamSegment(struct MiniGLR200Context *context)
         struct DeferredSegment *entry = &context->deferredSegments[index];
         if (entry->deviceEpoch == context->deviceEpoch &&
             !Radeon3DTestFence(context->device, entry->fence))
-            (void)Radeon3DWaitFence(context->device, entry->fence, 1000UL);
+            (void)EgTimedWaitFence(context->device, entry->fence, 1000UL);
         (void)Radeon3DFreeSegment(context->device, entry->segmentId);
     }
     context->deferredSegmentCount = 0;
@@ -1077,7 +1089,7 @@ BOOL WaitSubmitSlot(struct MiniGLR200Context *context,
             context->perf.drainWaits++;
         start = PerfClock();
     }
-    if (Radeon3DWaitFence(context->device, slot->fence, 1000UL)) {
+    if (EgTimedWaitFence(context->device, slot->fence, 1000UL)) {
         context->completedFence = slot->fence;
         if (context->perfEnabled)
             context->perf.waitTicks += PerfClock() - start;
