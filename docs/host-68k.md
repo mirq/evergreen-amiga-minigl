@@ -265,6 +265,8 @@ copies (`EgT[10]`, timing builds only, else 0). CTW gameplay on the A4000: 64-27
 over the Prometheus bridge. Timing builds (`PERF_TIMING=1`) also split `EgArraysDraw` into stages with `EGT_MARK`
 (`EgT[16..23]`: checks and ranges, ring ready, state capture, cache, room and submit, copies, records, tail; printed
 with `T(ticks/n)` at close); every mark is a clock read (~10 us), so read them against each other, not as absolutes.
+The same line lists `callers(at-CurrentContext)`: the entry calls by return address relative to CurrentContext (32
+slots); callers in the client (its GL thunks) are a constant offset away from their address in the client's binary.
 
 `glGetIntegerv(0x52474c08)` (`EG_QUERY_WAIT_MS`) answers the milliseconds the CPU spent in GPU fence waits since
 the last query, `0x52474c09` (`EG_QUERY_WAITS`) their number (r200_submit.c `EgTimedWaitFence`; the clock is read
