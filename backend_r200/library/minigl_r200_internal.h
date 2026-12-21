@@ -1163,8 +1163,11 @@ BOOL WaitSubmitSlot(struct MiniGLR200Context *context,
                     enum SubmitWaitReason reason);
 BOOL WaitAllSubmissions(struct MiniGLR200Context *context);
 /* Evergreen profiling: EClock ticks per path (R200_PERF_TIMING builds) */
-extern ULONG EgT[16], EgN[16];
+extern ULONG EgT[24], EgN[24];
 #if R200_PERF_TIMING && defined(MGL_EVERGREEN) && MGL_EVERGREEN
+/* stages of one function: the time since the last mark (EGT_MARK0 starts it) */
+#define EGT_MARK0() ULONG egm_ = PerfClock()
+#define EGT_MARK(k) do { ULONG t_ = PerfClock(); EgT[k] += t_ - egm_; EgN[k]++; egm_ = t_; } while (0)
 #define EGT_BEGIN() ULONG egt0_ = PerfClock()
 #define EGT_END(k) do { EgT[k] += PerfClock() - egt0_; EgN[k]++; } while (0)
 /* the same, without the batch emits and copies inside (EgT[3], EgT[4]) */
@@ -1173,6 +1176,8 @@ extern ULONG EgT[16], EgN[16];
 #else
 #define EGTX_BEGIN() do { } while (0)
 #define EGTX_END(k) do { } while (0)
+#define EGT_MARK0() do { } while (0)
+#define EGT_MARK(k) do { } while (0)
 #define EGT_BEGIN() do { } while (0)
 #define EGT_END(k) do { } while (0)
 #endif

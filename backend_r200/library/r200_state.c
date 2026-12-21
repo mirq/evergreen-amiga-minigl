@@ -1705,6 +1705,20 @@ void Lib_glGetIntegerv(GLenum name, GLint *value)
         EgWaitCount = 0;
         return;
     }
+    case 0x52474c0a: {  /* EG_QUERY_COPIED_KB: KB the CPU wrote into VRAM for arrays since the last query */
+        extern ULONG EgCopiedLongs;
+        static ULONG seen;
+        *value = (GLint)((EgCopiedLongs - seen) >> 8);
+        seen = EgCopiedLongs;
+        return;
+    }
+    case 0x52474c0b: {  /* EG_QUERY_COPY_MS: ms in the array copies (EgT[10]) since the last query (timing builds) */
+        static ULONG seen;
+        ULONG rate = PerfClockRate(), t = EgT[10] - seen;
+        seen = EgT[10];
+        *value = rate ? (GLint)((t / rate) * 1000UL + (t % rate) * 1000UL / rate) : 0;
+        return;
+    }
 #endif
     case GL_MAX_LIGHTS:
         *value = (GLint)R200_MAX_LIGHTS;

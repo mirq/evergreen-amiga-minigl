@@ -69,7 +69,7 @@ void StreamDiagEvent(struct MiniGLR200Context *context, ULONG event,
 
 ULONG MGLPPCClearBlend;
 /* CP-path profile (perf counters on): printed when the context closes. */
-ULONG EgT[16], EgN[16];
+ULONG EgT[24], EgN[24];
 ULONG CpEmitTicks, CpCopyTicks, CpDispatchTicks, CpCopyDwords, CpBatches;
 ULONG R68KFrontTicks;
 /* CP dword count last dispatched from each slot's region (stall dumps). */

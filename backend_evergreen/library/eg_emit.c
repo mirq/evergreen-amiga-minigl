@@ -1388,7 +1388,7 @@ static BOOL BindPsConst(const ULONG *c)
 
 #if R200_PERF_TIMING
 ULONG PerfClock(void);
-extern ULONG EgT[16], EgN[16];
+extern ULONG EgT[24], EgN[24];
 #define EGE_BEGIN() ULONG ege0_ = PerfClock()
 #define EGE_END(k) do { EgT[k] += PerfClock() - ege0_; EgN[k]++; } while (0)
 #else

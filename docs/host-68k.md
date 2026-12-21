@@ -258,6 +258,13 @@ backend_evergreen/library/eg_emit.c) when it can. A client steers it with glHint
 | 0x52474c05 `EG_HINT_DYNAMIC_COLORS` | GL_NICEST | under the static hint the colour array is still copied every draw (colours computed on the CPU) |
 | 0x52474c06 `EG_HINT_OBJECT_LIGHT` | a pointer to 12 floats, or 0 | array draws with a float3 normal array and MiniGL's lighting off are lit in the vertex shader with one object-space directional light: rgb = clamp(A + max(n . K, 0) * D), with n / \|n\| when K.w != 0; alpha = clamp(A.a). The floats: K.xyz, normalize, A.rgba, D.rgb, 0. The pointer travels in the GLenum (32-bit hosts only). A draw the array path refuses while this is on is not drawn, and is counted. |
 
+`glGetIntegerv(0x52474c0a)` (`EG_QUERY_COPIED_KB`) answers the KB the CPU wrote into VRAM for arrays (ring copies
+and resident-cache fills, `EgCopiedLongs`) since the last query; `0x52474c0b` (`EG_QUERY_COPY_MS`) the ms of the ring
+copies (`EgT[10]`, timing builds only, else 0). CTW gameplay on the A4000: 64-270 KB and ~14 ms a frame, about 5 MB/s
+over the Prometheus bridge. Timing builds (`PERF_TIMING=1`) also split `EgArraysDraw` into stages with `EGT_MARK`
+(`EgT[16..23]`: checks and ranges, ring ready, state capture, cache, room and submit, copies, records, tail; printed
+with `T(ticks/n)` at close); every mark is a clock read (~10 us), so read them against each other, not as absolutes.
+
 `glGetIntegerv(0x52474c08)` (`EG_QUERY_WAIT_MS`) answers the milliseconds the CPU spent in GPU fence waits since
 the last query, `0x52474c09` (`EG_QUERY_WAITS`) their number (r200_submit.c `EgTimedWaitFence`; the clock is read
 only around a wait). The resident-array cache is 16 MB (`EG_CACHE_BYTES`; 4 MB was emptied ~26 times in a CTW

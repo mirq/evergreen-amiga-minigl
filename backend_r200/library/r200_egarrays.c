@@ -405,7 +405,8 @@ static ULONG EgRingAllocFor(struct MiniGLR200Context *context, ULONG bytes,
 }
 
 /* Longword stores only: no CopyMem or MOVE16 into VRAM. */
-static ULONG EgCopiedLongs, EgImmLongs;
+ULONG EgCopiedLongs;   /* (r200_state.c: EG_QUERY_COPIED_KB) */
+static ULONG EgImmLongs;
 static void EgCopyLongs(volatile ULONG *dst, const ULONG *src, ULONG longs)
 {
     EgCopiedLongs += longs;
@@ -486,6 +487,7 @@ static BOOL EgArraysDraw(struct MiniGLR200Context *context, GLenum mode,
     BOOL haveColor, haveTex[2], merged, lit = context->egObjLightOn;
     ULONG ni = 0, nd = lit ? EG_ARRAYS_LIT_DWORDS : EG_ARRAYS_DWORDS;
     volatile ULONG *cpu;
+    EGT_MARK0();
 
     if (context->egArraysOff || !context->device || context->insideBegin)
         EG_FAIL();
@@ -648,6 +650,7 @@ static BOOL EgArraysDraw(struct MiniGLR200Context *context, GLenum mode,
     ringBytes += indexBytes + 32UL + 3UL * 32UL;   /* indices, constants */
     if (ringBytes > EG_RING_DATA_BYTES)
         EG_FAIL();
+    EGT_MARK(16);
     if (!EgRingReady(context))
         EG_FAIL();
 
@@ -656,6 +659,7 @@ static BOOL EgArraysDraw(struct MiniGLR200Context *context, GLenum mode,
         EG_FAIL();
     context->screenHardwareTransform = TRUE;
     context->screenProjective = FALSE;
+    EGT_MARK(17);
     context->egCaptureOnly = TRUE;
     {
     EGT_BEGIN();
@@ -676,6 +680,7 @@ static BOOL EgArraysDraw(struct MiniGLR200Context *context, GLenum mode,
                              RADEON3D_DRAW_PALETTE | RADEON3D_DRAW_NORMALS)))
         EG_FAIL();
 
+    EGT_MARK(18);
     /* interleaved: where the first record lies in the region */
     if (merged) {
         alignStride = regionArray[0]->stride;
@@ -713,6 +718,7 @@ static BOOL EgArraysDraw(struct MiniGLR200Context *context, GLenum mode,
             EG_FAIL();
     }
 
+    EGT_MARK(19);
     /* room: records, commands and ring in one batch */
     need = state->headerDwords + nd;
     slot = BuildSubmitSlot(context);
@@ -729,6 +735,7 @@ static BOOL EgArraysDraw(struct MiniGLR200Context *context, GLenum mode,
             EG_FAIL();
     }
 
+    EGT_MARK(20);
     /* the arrays */
     {
     EGT_BEGIN();
@@ -749,6 +756,7 @@ static BOOL EgArraysDraw(struct MiniGLR200Context *context, GLenum mode,
                                   r->start);
         stride[i] = regionArray[i]->stride;
     }
+    EGT_MARK(21);
     record = slot->records + slot->recordCount;
     if (lit) {
         /* always the full header; the next array record must not be a
@@ -886,6 +894,7 @@ static BOOL EgArraysDraw(struct MiniGLR200Context *context, GLenum mode,
                 *cpu = (ULONG)indices[count - 1UL] << 16;
         }
     }
+    EGT_MARK(22);
     slot->recordCount += need;
     slot->generatedDwordCount += EG_ARRAYS_GENERATED;
     if (!slot->modeDecided) {
@@ -898,6 +907,7 @@ static BOOL EgArraysDraw(struct MiniGLR200Context *context, GLenum mode,
     if (state->textured[1])
         MarkTextureQueued(context, state->textureName[1]);
     EgDrawn++;
+    EGT_MARK(23);
     if (context->perfEnabled) {
         context->perf.primitives++;
         context->perf.drawRecords++;
@@ -1491,7 +1501,7 @@ void EgArraysRelease(struct MiniGLR200Context *context)
                 }
         }
         dbg_puts(" T(ticks/n):");
-        for (k2 = 0; k2 < 16UL; ++k2) {
+        for (k2 = 0; k2 < 24UL; ++k2) {
             dbg_puts(" ");
             dbg_u32(EgT[k2]);
             dbg_puts("/");
